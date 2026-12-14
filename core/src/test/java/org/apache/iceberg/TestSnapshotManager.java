@@ -806,4 +806,25 @@ public class TestSnapshotManager extends TestBase {
     table.manageSnapshots().cherrypick(branchSnapshot.snapshotId()).commit();
     assertThat(reportCounter).hasValue(3);
   }
+
+  @Test
+  void cherryPickIsRejectedAfterPickedSnapshotExpires() {
+    table.newAppend().appendFile(FILE_A).commit();
+    table.manageSnapshots().createBranch("branch").commit();
+    table.newAppend().appendFile(FILE_B).toBranch("branch").commit();
+    long branchSnapshotId = table.snapshot("branch").snapshotId();
+    table.newAppend().appendFile(FILE_C).commit();
+
+    table.manageSnapshots().cherrypick(branchSnapshotId).commit();
+    long pickedSnapshotId = table.currentSnapshot().snapshotId();
+
+    table.newAppend().appendFile(FILE_D).commit();
+    long expireAfter = TestHelpers.waitUntilAfter(table.currentSnapshot().timestampMillis());
+    table.expireSnapshots().expireOlderThan(expireAfter).retainLast(1).commit();
+    assertThat(table.snapshot(pickedSnapshotId)).isNull();
+
+    assertThatThrownBy(() -> table.manageSnapshots().cherrypick(branchSnapshotId).commit())
+        .isInstanceOf(ValidationException.class)
+        .hasMessageStartingWith("Cannot cherrypick snapshot %s", branchSnapshotId);
+  }
 }
